@@ -9,6 +9,17 @@ window.VSSnapshots = {
     async freeze(id){ try{ await VSApi.freezeSnapshot(id); await this.load(); } catch(e){ this.err=e.message; } },
     async voidSnap(id){ try{ await VSApi.voidSnapshot(id); await this.load(); } catch(e){ this.err=e.message; } },
     async open(id){ try{ this.detail = await VSApi.getSnapshot(id); } catch(e){ this.err=e.message; } },
+    alignTagClass(r){
+      // 防假绿：草稿快照账实不符必须显式 bad；封存快照为历史，不参与当前账实判定
+      if (r.ledger_aligned === true) return "ok";
+      if (r.ledger_aligned === false) return "bad";
+      return "warn";
+    },
+    alignLabel(r){
+      if (r.ledger_aligned === true) return "账实相符";
+      if (r.ledger_aligned === false) return "账实失真·未对齐";
+      return "历史封存";
+    },
   },
   template: `
   <div>
@@ -26,11 +37,12 @@ window.VSSnapshots = {
       <h2>快照列表</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>编号</th><th>议事会</th><th>区块</th><th>总算力</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>编号</th><th>议事会</th><th>区块</th><th>总算力</th><th>状态</th><th>算力册账实</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="r in rows" :key="r.id">
               <td>{{ r.code }}</td><td>{{ r.council_id }}</td><td>{{ r.block_label }}</td><td>{{ r.total_power }}</td>
               <td><span class="tag" :class="r.status==='frozen'?'ok':(r.status==='draft'?'warn':'bad')">{{ r.status }}</span></td>
+              <td><span class="tag" :class="alignTagClass(r)">{{ alignLabel(r) }}</span></td>
               <td>
                 <button class="btn ghost" @click="open(r.id)">明细</button>
                 <button class="btn ghost" v-if="r.status==='draft'" @click="freeze(r.id)">冻结</button>
@@ -42,7 +54,9 @@ window.VSSnapshots = {
       </div>
     </div>
     <div class="panel" v-if="detail">
-      <h2>快照明细 {{ detail.code }}</h2>
+      <h2>快照明细 {{ detail.code }}
+        <span class="tag" :class="alignTagClass(detail)" style="margin-left:.5rem">{{ alignLabel(detail) }}</span>
+      </h2>
       <div class="table-wrap">
         <table>
           <thead><tr><th>地址</th><th>算力</th></tr></thead>

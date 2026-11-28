@@ -16,7 +16,11 @@ window.VSHistory = {
           <div class="tl-body">
             <div class="t">{{ fmt(r.created_at) }} · {{ r.kind }} · {{ r.actor }}</div>
             <div>{{ r.action }} → {{ r.target }}</div>
-            <div>{{ r.detail }}</div>
+            <div v-if="r.rollback" class="tag ok">
+              撤销双边回退 · 源址 {{ r.rollback.src_address }} +{{ r.rollback.src_added }}
+              · 目标址 {{ r.rollback.dst_address }} -{{ r.rollback.dst_deducted }}
+            </div>
+            <div v-else>{{ r.detail }}</div>
           </div>
         </div>
       </div>

@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# 运行期数据库与 SQLite WAL 产物（结构由 db.py 初始化、种子由 fixtures 重建）
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# pytest
+.pytest_cache/

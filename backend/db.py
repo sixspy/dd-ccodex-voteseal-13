@@ -25,9 +25,21 @@ PRODUCT_META = {
 
 def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    # 撤销回退互斥等写路径争用时短暂等待而不是立即报 database is locked
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
+def begin_immediate(conn: sqlite3.Connection) -> sqlite3.Connection:
+    """开启 IMMEDIATE 事务：在第一条语句即取得 RESERVED 写锁，
+
+    把 check-then-act 的取锁竞争序列化，消除“两会话都通过 SELECT 检查后各自插入”的窗口。
+    """
+    conn.execute("BEGIN IMMEDIATE")
     return conn
 
 

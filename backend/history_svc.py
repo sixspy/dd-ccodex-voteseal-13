@@ -1,6 +1,8 @@
 """历史检索。"""
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends
 
 from auth import current_user
@@ -20,6 +22,16 @@ def timeline(limit: int = 50, user=Depends(current_user)):
                 (limit,),
             ).fetchall()
         )
+        # 撤销双边回退条目附带结构化回退凭证，时间线页可直接展示源址/目标址差额
+        for entry in audits:
+            if entry["action"] != "delegation.revoke":
+                continue
+            try:
+                payload = json.loads(entry["detail"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(payload, dict) and payload.get("kind") == "delegation_revoke_rollback":
+                entry["rollback"] = payload
         receipts = rows_to_list(
             conn.execute(
                 "SELECT code, executed_by AS actor, 'execute' AS action, "

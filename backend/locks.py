@@ -18,6 +18,27 @@ class LockBody(BaseModel):
     reason: str = ""
 
 
+def revoke_lock_key(code: str) -> str:
+    """撤销回退互斥锁键，按委托单号隔离。"""
+    return f"delegation:revoke:{code}"
+
+
+def ensure_revocation_lock_free(conn, code: str) -> None:
+    """同事务占用检查：在已持有写锁（BEGIN IMMEDIATE）的连接上判断委托是否正被撤销。
+
+    锁行与双边回退处于同一事务、同一写锁，败方在 IMMEDIATE 取写锁时即被序列化，
+    待其取得写锁后本检查必见胜方未提交/已占用的锁行，从而在锁处 409、正式零写入。
+    """
+    key = revoke_lock_key(code)
+    existing = conn.execute(
+        "SELECT * FROM resource_locks WHERE resource_key=?", (key,)
+    ).fetchone()
+    if existing:
+        raise HTTPException(
+            409, f"撤销回退互斥：委托单 {code} 正在被 {existing['holder']} 撤销"
+        )
+
+
 def try_acquire(conn, resource_key: str, holder: str, reason: str = "") -> bool:
     existing = conn.execute(
         "SELECT * FROM resource_locks WHERE resource_key=?", (resource_key,)

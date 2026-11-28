@@ -13,6 +13,85 @@ from policies import assert_council_active, assert_snapshot_status
 
 router = APIRouter(prefix="/api/snapshots", tags=["snapshots"])
 
+_EPS = 1e-9
+
+
+def sync_draft_snapshot_rows(conn, addresses) -> None:
+    """撤销双边回退与算力册须同册：在同一事务内把受影响地址的草稿快照行刷新到当前算力。
+
+    只动 status='draft' 的快照；frozen/void 是历史封存，不回写。
+    """
+    targets = tuple(dict.fromkeys(addresses))
+    if not targets:
+        return
+    placeholders = ",".join("?" for _ in targets)
+    draft_ids = [
+        r["id"]
+        for r in conn.execute(
+            f"SELECT id FROM power_snapshots WHERE status='draft'"
+        ).fetchall()
+    ]
+    if not draft_ids:
+        return
+    current = {
+        r["address"]: (r["voting_power"], r["status"])
+        for r in conn.execute(
+            f"SELECT address, voting_power, status FROM delegates WHERE address IN ({placeholders})",
+            targets,
+        ).fetchall()
+    }
+    for sid in draft_ids:
+        for address in targets:
+            existing = conn.execute(
+                "SELECT id FROM snapshot_rows WHERE snapshot_id=? AND address=?",
+                (sid, address),
+            ).fetchone()
+            if address not in current or current[address][1] != "active":
+                if existing:
+                    conn.execute(
+                        "DELETE FROM snapshot_rows WHERE snapshot_id=? AND address=?",
+                        (sid, address),
+                    )
+                continue
+            power = float(current[address][0])
+            if existing:
+                conn.execute(
+                    "UPDATE snapshot_rows SET power=? WHERE snapshot_id=? AND address=?",
+                    (power, sid, address),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO snapshot_rows(snapshot_id,address,power) VALUES(?,?,?)",
+                    (sid, address, power),
+                )
+        total = conn.execute(
+            "SELECT COALESCE(SUM(power),0) s FROM snapshot_rows WHERE snapshot_id=?",
+            (sid,),
+        ).fetchone()["s"]
+        conn.execute("UPDATE power_snapshots SET total_power=? WHERE id=?", (total, sid))
+
+
+def ledger_aligned(conn, snapshot_id: int, status: str) -> bool | None:
+    """账实核对：草稿快照的逐行算力必须与当前算力册完全一致，否则显式 unaligned。
+
+    frozen/void 为历史封存（null），不参与当前账实判定，避免把封存快照误报为失真。
+    """
+    if status != "draft":
+        return None
+    snap_rows = {
+        r["address"]: float(r["power"])
+        for r in conn.execute(
+            "SELECT address, power FROM snapshot_rows WHERE snapshot_id=?", (snapshot_id,)
+        ).fetchall()
+    }
+    live = {
+        r["address"]: float(r["voting_power"])
+        for r in conn.execute("SELECT address, voting_power FROM delegates WHERE status='active'").fetchall()
+    }
+    if set(snap_rows) != set(live):
+        return False
+    return all(abs(snap_rows[a] - live[a]) <= _EPS for a in live)
+
 
 class SnapshotIn(BaseModel):
     code: str
@@ -24,7 +103,10 @@ class SnapshotIn(BaseModel):
 @router.get("")
 def list_snapshots(user=Depends(current_user)):
     with connect() as conn:
-        return rows_to_list(conn.execute("SELECT * FROM power_snapshots ORDER BY id DESC").fetchall())
+        rows = rows_to_list(conn.execute("SELECT * FROM power_snapshots ORDER BY id DESC").fetchall())
+        for row in rows:
+            row["ledger_aligned"] = ledger_aligned(conn, row["id"], row["status"])
+        return rows
 
 
 @router.get("/{snapshot_id}")
@@ -41,6 +123,7 @@ def get_snapshot(snapshot_id: int, user=Depends(current_user)):
         )
         data = row_to_dict(snap)
         data["rows"] = rows
+        data["ledger_aligned"] = ledger_aligned(conn, snapshot_id, snap["status"])
         return data
 
 
